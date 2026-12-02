@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       
+
+      
       {
         source: '/api/:path*',
         destination: `${apiProxyUrl}/api/:path*`
@@ -17,5 +19,6 @@ const nextConfig: NextConfig = {
     ];
   }
 };
-2
+
+
 export default nextConfig;
