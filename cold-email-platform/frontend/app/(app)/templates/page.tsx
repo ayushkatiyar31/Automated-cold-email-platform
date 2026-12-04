@@ -2,18 +2,64 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Empty, Spinner } from '@/components/ui';
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, Skeleton, Textarea } from '@/components/ui';
+import { FileText, Plus, Star, Trash2 } from 'lucide-react';
 
 type Template = { _id:string; name:string; subject:string; body:string; resumeLink?:string; isDefault:boolean };
 const blank = { name:'', subject:'', body:'', resumeLink:'', isDefault:false };
-export default function Templates(){
-  const qc=useQueryClient(); const [form,setForm]=useState<any>(blank); const [editing,setEditing]=useState<string|null>(null); const [open,setOpen]=useState(false);
-  const {data,isLoading}=useQuery({queryKey:['templates'],queryFn:()=>api<{items:Template[]}>('/api/templates')});
-  const save=useMutation({mutationFn:()=>api(editing?`/api/templates/${editing}`:'/api/templates',{method:editing?'PATCH':'POST',body:JSON.stringify(form)}),onSuccess:()=>{qc.invalidateQueries({queryKey:['templates']});setOpen(false);setEditing(null);setForm(blank);}});
-  function edit(t:Template){setEditing(t._id);setForm({name:t.name,subject:t.subject,body:t.body,resumeLink:t.resumeLink??'',isDefault:t.isDefault});setOpen(true);}
-  async function remove(id:string){if(confirm('Delete this template?')){await api(`/api/templates/${id}`,{method:'DELETE'});qc.invalidateQueries({queryKey:['templates']});}}
-  return <><div className="flex items-center justify-between"><h1 className="text-2xl font-bold">Templates</h1><button onClick={()=>{setEditing(null);setForm(blank);setOpen(true)}} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">New template</button></div>
-  {isLoading?<div className="mt-8"><Spinner/></div>:!data?.items.length?<div className="mt-8"><Empty title="No saved templates"/></div>:<div className="mt-6 grid gap-4 lg:grid-cols-2">{data.items.map(t=><article key={t._id} className="rounded-xl bg-white p-5 shadow-sm"><div className="flex justify-between"><div><h2 className="font-semibold">{t.name}</h2>{t.isDefault&&<span className="text-xs text-indigo-600">Default</span>}</div><button onClick={()=>edit(t)} className="text-sm text-indigo-600">Edit</button></div><div className="mt-3 text-sm font-medium">{t.subject}</div><p className="mt-2 line-clamp-3 text-sm text-slate-500">{t.body}</p>{t.resumeLink&&<p className="mt-3 truncate text-xs text-slate-400">{t.resumeLink}</p>}<div className="mt-4 flex gap-3 text-sm">{!t.isDefault&&<button onClick={()=>api(`/api/templates/${t._id}`,{method:'PATCH',body:JSON.stringify({isDefault:true})}).then(()=>qc.invalidateQueries({queryKey:['templates']}))} className="text-slate-600">Set default</button>}<button onClick={()=>remove(t._id)} className="text-red-600">Delete</button></div></article>)}</div>}
-  {open&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"><form onSubmit={e=>{e.preventDefault();save.mutate();}} className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-6"><div className="flex justify-between"><h2 className="text-lg font-semibold">{editing?'Edit template':'New template'}</h2><button type="button" onClick={()=>setOpen(false)}>Close</button></div><label className="mt-4 block text-sm">Name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} className="mt-1 w-full rounded-lg border p-3"/></label><label className="mt-4 block text-sm">Subject<input required value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})} className="mt-1 w-full rounded-lg border p-3"/></label><label className="mt-4 block text-sm">Message<textarea required rows={10} value={form.body} onChange={e=>setForm({...form,body:e.target.value})} className="mt-1 w-full rounded-lg border p-3"/></label><label className="mt-4 block text-sm">Resume link<input type="url" value={form.resumeLink} onChange={e=>setForm({...form,resumeLink:e.target.value})} className="mt-1 w-full rounded-lg border p-3"/></label><label className="mt-4 flex gap-2 text-sm"><input type="checkbox" checked={form.isDefault} onChange={e=>setForm({...form,isDefault:e.target.checked})}/>Set as default</label>{save.error&&<p className="mt-3 text-sm text-red-600">{String((save.error as Error).message)}</p>}<button disabled={save.isPending} className="mt-5 rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white">Save template</button></form></div>}
+export default function Templates() {
+  const queryClient = useQueryClient();
+  const [form,setForm] = useState<any>(blank);
+  const [editing,setEditing] = useState<string|null>(null);
+  const [open,setOpen] = useState(false);
+  const [deleteTarget,setDeleteTarget] = useState<Template|null>(null);
+  const [pageError,setPageError] = useState('');
+  const [deleting,setDeleting] = useState(false);
+  const {data,isLoading,isError,error} = useQuery({queryKey:['templates'],queryFn:()=>api<{items:Template[]}>('/api/templates')});
+  const save = useMutation({
+    mutationFn:()=>api(editing?`/api/templates/${editing}`:'/api/templates',{method:editing?'PATCH':'POST',body:JSON.stringify(form)}),
+    onSuccess:()=>{queryClient.invalidateQueries({queryKey:['templates']});setOpen(false);setEditing(null);setForm(blank);}
+  });
+  function edit(template:Template) { setEditing(template._id);setForm({name:template.name,subject:template.subject,body:template.body,resumeLink:template.resumeLink??'',isDefault:template.isDefault});setOpen(true); }
+  async function remove() {
+    if(!deleteTarget)return;
+    setDeleting(true);setPageError('');
+    try { await api(`/api/templates/${deleteTarget._id}`,{method:'DELETE'});await queryClient.invalidateQueries({queryKey:['templates']});setDeleteTarget(null); }
+    catch(requestError) { setPageError(requestError instanceof Error?requestError.message:'Could not delete this template.'); }
+    finally { setDeleting(false); }
+  }
+  async function setDefault(id:string) {
+    setPageError('');
+    try { await api(`/api/templates/${id}`,{method:'PATCH',body:JSON.stringify({isDefault:true})});await queryClient.invalidateQueries({queryKey:['templates']}); }
+    catch(requestError) { setPageError(requestError instanceof Error?requestError.message:'Could not update the default template.'); }
+  }
+
+  return <>
+    <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-medium text-indigo-600 dark:text-indigo-400">Your library</p><h1 className="page-heading mt-1">Templates</h1><p className="mt-2 text-sm text-slate-500">Reuse your best-performing email copy.</p></div><Button onClick={()=>{setEditing(null);setForm(blank);save.reset();setOpen(true);}}><Plus size={17}/>New template</Button></div>
+    {pageError&&<div role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{pageError}</div>}
+    {isError&&<div role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{error instanceof Error?error.message:'Could not load templates.'}</div>}
+    {isLoading?<div className="mt-7 grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[1,2,3].map(key=><Card key={key} className="space-y-4 p-5"><Skeleton className="h-5 w-1/2"/><Skeleton className="h-4 w-3/4"/><Skeleton className="h-24"/><Skeleton className="h-8 w-1/3"/></Card>)}</div>
+      :data?.items?.length?<div className="mt-7 grid gap-4 md:grid-cols-2 xl:grid-cols-3">{data.items.map(template=><Card key={template._id} className="flex flex-col p-5 transition-shadow hover:shadow-lg">
+        <div className="flex items-start justify-between gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300"><FileText size={19}/></span>{template.isDefault&&<Badge status="running"><span className="inline-flex items-center gap-1"><Star size={12} fill="currentColor"/>Default</span></Badge>}</div>
+        <h2 className="mt-4 text-base font-semibold">{template.name}</h2><p className="mt-2 line-clamp-1 text-sm font-medium text-slate-700 dark:text-slate-200">{template.subject}</p><p className="mt-2 line-clamp-4 min-h-20 whitespace-pre-wrap text-sm leading-6 text-slate-500">{template.body}</p>
+        {template.resumeLink&&<p className="mt-3 truncate text-xs text-slate-400" title={template.resumeLink}>{template.resumeLink}</p>}
+        <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <Button variant="secondary" onClick={()=>{save.reset();edit(template);}}>Edit</Button>
+          {!template.isDefault&&<Button variant="ghost" onClick={()=>void setDefault(template._id)}><Star size={15}/>Set default</Button>}
+          <button type="button" aria-label={`Delete ${template.name}`} onClick={()=>setDeleteTarget(template)} className="focus-ring ml-auto rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"><Trash2 size={16}/></button>
+        </div>
+      </Card>)}</div>:!isError&&<div className="mt-7"><EmptyState title="No saved templates" description="Create a reusable message to speed up your next campaign." action={<Button onClick={()=>{setEditing(null);setForm(blank);setOpen(true);}}><Plus size={16}/>Create your first template</Button>}/></div>}
+    <Modal open={open} onClose={()=>setOpen(false)} title={editing?'Edit template':'New template'} className="max-w-2xl">
+      <form onSubmit={event=>{event.preventDefault();save.mutate();}} className="space-y-4">
+        <label className="block text-sm font-medium">Name<Input required value={form.name} onChange={event=>setForm({...form,name:event.target.value})} className="mt-1.5"/></label>
+        <label className="block text-sm font-medium">Subject<Input required value={form.subject} onChange={event=>setForm({...form,subject:event.target.value})} className="mt-1.5"/></label>
+        <label className="block text-sm font-medium">Message<Textarea required rows={8} value={form.body} onChange={event=>setForm({...form,body:event.target.value})} className="mt-1.5"/></label>
+        <label className="block text-sm font-medium">Resume link<Input type="url" value={form.resumeLink} onChange={event=>setForm({...form,resumeLink:event.target.value})} className="mt-1.5"/></label>
+        <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"><input type="checkbox" checked={form.isDefault} onChange={event=>setForm({...form,isDefault:event.target.checked})} className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"/>Set as default template</label>
+        {save.error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{String((save.error as Error).message)}</p>}
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800"><Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" loading={save.isPending}>Save template</Button></div>
+      </form>
+    </Modal>
+    <ConfirmDialog open={deleteTarget!==null} title="Delete template?" description={`This will permanently delete “${deleteTarget?.name??'this template'}”.`} confirmLabel="Delete template" loading={deleting} onCancel={()=>setDeleteTarget(null)} onConfirm={()=>void remove()}/>
   </>;
 }

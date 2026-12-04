@@ -1,4 +1,37 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-body { @apply bg-slate-50 text-slate-900; }
+
+:root {
+  color-scheme: light;
+  --surface: 255 255 255;
+  --surface-muted: 248 250 252;
+  --page: 248 250 252;
+  --text: 15 23 42;
+  --muted: 100 116 139;
+  --border: 226 232 240;
+  --primary: 79 70 229;
+}
+
+.dark {
+  color-scheme: dark;
+  --surface: 17 24 39;
+  --surface-muted: 31 41 55;
+  --page: 15 23 42;
+  --text: 241 245 249;
+  --muted: 148 163 184;
+  --border: 51 65 85;
+  --primary: 129 140 248;
+}
+
+html { min-width: 320px; background: rgb(var(--page)); }
+body { @apply antialiased; background: rgb(var(--page)); color: rgb(var(--text)); }
+* { border-color: rgb(var(--border)); }
+
+@layer components {
+  .surface { background: rgb(var(--surface)); }
+  .surface-muted { background: rgb(var(--surface-muted)); }
+  .text-muted { color: rgb(var(--muted)); }
+  .page-heading { @apply text-2xl font-semibold tracking-tight sm:text-3xl; }
+  .focus-ring { @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900; }
+}
